@@ -17,7 +17,7 @@ const io = new Server(server, {
 });
 
 // In-memory state for stores
-// Structure: { [storeId]: { password: "...", localAppSocketId: "...", categories: [], products: [] } }
+// Structure: { [storeId]: { password, localAppSocketId, categories, products, users, requireResponsible, expiringAlertCount, printerOnline } }
 const stores = {};
 
 io.on('connection', (socket) => {
@@ -29,8 +29,17 @@ io.on('connection', (socket) => {
 
   // App local connects and registers the store as online
   socket.on('local-app-connect', (data, callback) => {
-    const { storeId, password, categories, products, printerOnline } = data;
-    
+    const {
+      storeId,
+      password,
+      categories,
+      products,
+      users,
+      requireResponsible,
+      expiringAlertCount,
+      printerOnline
+    } = data;
+
     if (!storeId || !password) {
       return callback({ success: false, error: 'Credenciais inválidas' });
     }
@@ -41,18 +50,24 @@ io.on('connection', (socket) => {
       localAppSocketId: socket.id,
       categories: categories || [],
       products: products || [],
+      users: users || [],
+      requireResponsible: !!requireResponsible,
+      expiringAlertCount: expiringAlertCount || 0,
       printerOnline: !!printerOnline
     };
 
     // Join a room specifically for this store's mobile clients
     socket.join(`store_${storeId}`);
-    
+
     console.log(`[Local App] Loja '${storeId}' registrada/atualizada (Socket: ${socket.id})`);
-    
+
     // Notify any already connected mobile clients that the store is online and sync data
     socket.to(`store_${storeId}`).emit('sync-data', {
       categories: stores[storeId].categories,
       products: stores[storeId].products,
+      users: stores[storeId].users,
+      requireResponsible: stores[storeId].requireResponsible,
+      expiringAlertCount: stores[storeId].expiringAlertCount,
       printerOnline: stores[storeId].printerOnline
     });
 
@@ -61,17 +76,35 @@ io.on('connection', (socket) => {
 
   // App local sends a sync update (e.g. after a local CRUD operation or receiving a remote CRUD operation)
   socket.on('local-app-sync', (data) => {
-    const { storeId, categories, products, printerOnline } = data;
+    const {
+      storeId,
+      categories,
+      products,
+      users,
+      requireResponsible,
+      expiringAlertCount,
+      printerOnline
+    } = data;
+
     if (stores[storeId] && stores[storeId].localAppSocketId === socket.id) {
-      stores[storeId].categories = categories;
-      stores[storeId].products = products;
+      if (categories !== undefined) stores[storeId].categories = categories;
+      if (products !== undefined) stores[storeId].products = products;
+      if (users !== undefined) stores[storeId].users = users;
+      if (requireResponsible !== undefined) stores[storeId].requireResponsible = !!requireResponsible;
+      if (expiringAlertCount !== undefined) stores[storeId].expiringAlertCount = expiringAlertCount;
       if (printerOnline !== undefined) stores[storeId].printerOnline = !!printerOnline;
-      
+
       // Broadcast to mobile clients
-      socket.to(`store_${storeId}`).emit('sync-data', { categories, products, printerOnline: stores[storeId].printerOnline });
+      socket.to(`store_${storeId}`).emit('sync-data', {
+        categories: stores[storeId].categories,
+        products: stores[storeId].products,
+        users: stores[storeId].users,
+        requireResponsible: stores[storeId].requireResponsible,
+        expiringAlertCount: stores[storeId].expiringAlertCount,
+        printerOnline: stores[storeId].printerOnline
+      });
     }
   });
-
 
   // ==========================================
   // MOBILE APP (WEB) EVENTS
@@ -100,6 +133,9 @@ io.on('connection', (socket) => {
       success: true,
       categories: stores[storeId].categories,
       products: stores[storeId].products,
+      users: stores[storeId].users,
+      requireResponsible: stores[storeId].requireResponsible,
+      expiringAlertCount: stores[storeId].expiringAlertCount,
       printerOnline: stores[storeId].printerOnline
     });
   });
@@ -114,6 +150,52 @@ io.on('connection', (socket) => {
         console.log(`[Print] Ordem enviada para a loja '${storeId}'`);
       }
     }
+  });
+
+  // Mobile app requests expiring labels on-demand from local app
+  socket.on('mobile-get-expiring-labels', (params, callback) => {
+    const cb = typeof params === 'function' ? params : callback;
+    const reqParams = typeof params === 'function' ? {} : (params || {});
+    const storeId = socket.storeId;
+
+    if (!storeId || !stores[storeId] || !stores[storeId].localAppSocketId) {
+      if (typeof cb === 'function') {
+        cb({ success: false, error: 'Loja offline. Verifique o aplicativo no PC.' });
+      }
+      return;
+    }
+
+    const localAppSocketId = stores[storeId].localAppSocketId;
+    io.to(localAppSocketId).timeout(8000).emit('remote-get-expiring-labels', reqParams, (err, responses) => {
+      if (typeof cb !== 'function') return;
+      if (err || !responses || responses.length === 0) {
+        cb({ success: false, error: 'Tempo esgotado ao consultar etiquetas da loja.' });
+      } else {
+        cb(responses[0]);
+      }
+    });
+  });
+
+  // Mobile app marks one or more labels as resolved (manual button or QR Code scan)
+  socket.on('mobile-resolve-label', (payload, callback) => {
+    const storeId = socket.storeId;
+
+    if (!storeId || !stores[storeId] || !stores[storeId].localAppSocketId) {
+      if (typeof callback === 'function') {
+        callback({ success: false, error: 'Loja offline. Verifique o aplicativo no PC.' });
+      }
+      return;
+    }
+
+    const localAppSocketId = stores[storeId].localAppSocketId;
+    io.to(localAppSocketId).timeout(8000).emit('remote-resolve-label', payload, (err, responses) => {
+      if (typeof callback !== 'function') return;
+      if (err || !responses || responses.length === 0) {
+        callback({ success: false, error: 'Tempo esgotado ao dar baixa na etiqueta.' });
+      } else {
+        callback(responses[0]);
+      }
+    });
   });
 
   // Mobile app CRUD operations (forwarded to local app to process)
@@ -135,7 +217,10 @@ io.on('connection', (socket) => {
   forwardToLocalApp('remote-create-category');
   forwardToLocalApp('remote-update-category');
   forwardToLocalApp('remote-delete-category');
-
+  forwardToLocalApp('remote-create-user');
+  forwardToLocalApp('remote-update-user');
+  forwardToLocalApp('remote-delete-user');
+  forwardToLocalApp('remote-update-settings');
 
   // ==========================================
   // DISCONNECT

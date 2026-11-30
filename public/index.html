@@ -3,20 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Etiquetas Jalapeño - Mobile</title>
+  <title>Etiquetas</title>
   <link rel="stylesheet" href="css/style.css">
   <script src="/socket.io/socket.io.js"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
-  
+
   <!-- TELA DE LOGIN -->
   <div id="loginScreen" class="screen active">
     <div class="login-container">
       <div class="logo"><i data-lucide="tag" style="width:48px;height:48px;color:var(--primary);"></i></div>
-      <h1>Etiquetas Jalapeño</h1>
+      <h1>Etiquetas</h1>
       <p class="subtitle">Mobile</p>
-      
+
       <div class="form-group">
         <label>ID da Loja</label>
         <input type="text" id="loginStoreId" placeholder="Ex: matriz" autocapitalize="none">
@@ -25,10 +26,10 @@
         <label>Senha</label>
         <input type="password" id="loginPassword" placeholder="******">
       </div>
-      
+
       <button class="btn btn-primary btn-block mt-3" id="btnLogin">Acessar</button>
       <p id="loginError" class="error-msg"></p>
-      
+
       <div id="windowsDownloadContainer" style="margin-top: 24px; font-size: 0.875rem;">
         <a href="https://github.com/Lucasbrouck/etiquetasjala/releases/latest" target="_blank" style="color: var(--text-muted); text-decoration: none; display: flex; align-items: center; justify-content: center; gap: 6px;">
           <i data-lucide="download" style="width: 16px; height: 16px;"></i> Baixar App para Windows
@@ -40,37 +41,114 @@
   <!-- APLICATIVO PRINCIPAL -->
   <div id="appScreen" class="screen">
     <nav class="mobile-nav" style="justify-content: space-between; padding: 0 16px; align-items: center; min-height: 56px;">
-      <div style="font-weight: 700; font-size: 1.125rem; color: var(--primary);">Etiquetas</div>
-      <div style="display: flex; gap: 8px;">
-        <button class="btn-icon nav-btn" data-target="crudTab" style="display: flex; align-items: center; justify-content: center; width: 40px; height: 40px;" title="Configurações"><i data-lucide="settings"></i></button>
-        <button class="btn-icon" id="btnLogout" style="color: var(--danger); display: flex; align-items: center; justify-content: center; width: 40px; height: 40px;" title="Sair"><i data-lucide="log-out"></i></button>
+      <div id="navBrandTitle" style="font-weight: 700; font-size: 1.125rem; color: var(--primary); cursor: pointer;">Etiquetas</div>
+      <div style="display: flex; gap: 6px; align-items: center;">
+        <button class="btn-icon nav-btn nav-badge-btn" data-target="expiringTab" style="display: flex; align-items: center; justify-content: center; width: 40px; height: 40px;" title="Etiquetas Vencendo">
+          <i data-lucide="calendar-clock"></i>
+          <span id="expiringBadge" class="nav-badge" style="display:none;">0</span>
+        </button>
+        <button class="btn-icon nav-btn" data-target="crudTab" style="display: flex; align-items: center; justify-content: center; width: 40px; height: 40px;" title="Configurações">
+          <i data-lucide="settings"></i>
+        </button>
+        <button class="btn-icon" id="btnLogout" style="color: var(--danger); display: flex; align-items: center; justify-content: center; width: 40px; height: 40px;" title="Sair">
+          <i data-lucide="log-out"></i>
+        </button>
       </div>
     </nav>
-    
+
     <div class="connection-status" id="connectionStatus">Conectado</div>
 
     <!-- TAB: PDV -->
     <div id="pdvTab" class="tab-content active">
       <!-- Filtro de Categoria Horizontal -->
-      <div class="horizontal-scroll" id="mobileCategories">
-        <!-- Preenchido via JS -->
-      </div>
-      
+      <div class="horizontal-scroll" id="mobileCategories"></div>
+
       <!-- Lista de Produtos -->
-      <div class="product-list" id="mobileProducts">
-        <!-- Preenchido via JS -->
-      </div>
+      <div class="product-list" id="mobileProducts"></div>
     </div>
 
-    <!-- TAB: CRUD -->
+    <!-- TAB: ETIQUETAS VENCENDO -->
+    <div id="expiringTab" class="tab-content">
+      <div class="crud-header">
+        <button class="btn-icon nav-btn" data-target="pdvTab" style="margin-right: 8px;"><i data-lucide="arrow-left"></i></button>
+        <h2 style="flex:1; font-size: 1.25rem;">Vencimentos</h2>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <button class="btn-icon" id="btnRefreshExpiring" title="Atualizar" style="width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;">
+            <i data-lucide="refresh-cw" style="width: 18px; height: 18px;"></i>
+          </button>
+          <button class="btn btn-sm btn-primary" id="btnOpenQrScanner" style="display: flex; align-items: center; gap: 6px;">
+            <i data-lucide="qr-code" style="width:16px;height:16px;"></i> Ler QR
+          </button>
+        </div>
+      </div>
+
+      <!-- Cards Semáforo -->
+      <div class="semaphore-grid" id="semaphoreGrid">
+        <button class="semaphore-card sem-expired active" data-filter="expired">
+          <span class="sem-dot"></span>
+          <span class="sem-count" id="countExpired">0</span>
+          <span class="sem-label">Vencidas</span>
+        </button>
+        <button class="semaphore-card sem-today" data-filter="today">
+          <span class="sem-dot"></span>
+          <span class="sem-count" id="countToday">0</span>
+          <span class="sem-label">Hoje</span>
+        </button>
+        <button class="semaphore-card sem-tomorrow" data-filter="tomorrow">
+          <span class="sem-dot"></span>
+          <span class="sem-count" id="countTomorrow">0</span>
+          <span class="sem-label">Amanhã</span>
+        </button>
+        <button class="semaphore-card sem-week" data-filter="week">
+          <span class="sem-dot"></span>
+          <span class="sem-count" id="countWeek">0</span>
+          <span class="sem-label">Próx. 7d</span>
+        </button>
+      </div>
+
+      <div id="expiringList" class="product-list"></div>
+    </div>
+
+    <!-- TAB: CONFIGURAÇÕES (PRODUTOS & USUÁRIOS) -->
     <div id="crudTab" class="tab-content">
       <div class="crud-header">
         <button class="btn-icon nav-btn" data-target="pdvTab" style="margin-right: 8px;"><i data-lucide="arrow-left"></i></button>
         <h2 style="flex:1; font-size: 1.25rem;">Configurações</h2>
         <button class="btn btn-sm btn-primary" id="btnNewProduct" style="display: flex; align-items: center; gap: 4px;"><i data-lucide="plus" style="width:16px;height:16px;"></i> Novo</button>
       </div>
-      <div class="product-list" id="mobileCrudProducts">
-        <!-- Preenchido via JS -->
+
+      <!-- Sub-abas de Configurações -->
+      <div class="subtab-bar">
+        <button class="subtab-btn active" data-subtab="productsSubtab">Produtos</button>
+        <button class="subtab-btn" data-subtab="usersSubtab">Usuários (Responsáveis)</button>
+      </div>
+
+      <!-- Sub-aba Produtos -->
+      <div id="productsSubtab" class="subtab-panel active">
+        <div class="product-list" id="mobileCrudProducts"></div>
+      </div>
+
+      <!-- Sub-aba Usuários -->
+      <div id="usersSubtab" class="subtab-panel">
+        <div class="settings-box">
+          <div class="toggle-row">
+            <div>
+              <strong>Responsável obrigatório</strong>
+              <p style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">Exigir escolha de responsável ao imprimir</p>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="mobileRequireResponsible">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 8px; margin-bottom: 14px;">
+          <input type="text" id="newMobileUserName" placeholder="Nome do responsável..." style="flex: 1; height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);">
+          <button class="btn btn-primary" id="btnAddMobileUser" style="padding: 0 16px;">Adicionar</button>
+        </div>
+
+        <div class="product-list" id="mobileUsersList"></div>
       </div>
     </div>
 
@@ -83,13 +161,53 @@
           <span id="queueIcon"><i data-lucide="chevron-down"></i></span>
         </div>
       </div>
-      <div class="queue-body" id="queueBody">
-        <!-- Preenchido via JS -->
-      </div>
+      <div class="queue-body" id="queueBody"></div>
       <div class="queue-footer">
         <button class="btn btn-block btn-success" id="btnMobilePrint" style="display: flex; align-items: center; justify-content: center; gap: 8px;">
           <i data-lucide="printer"></i> <span id="btnPrintText">IMPRIMIR ETIQUETAS</span>
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE SELEÇÃO DE RESPONSÁVEL -->
+  <div class="modal-overlay" id="responsibleModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Quem é o responsável?</h3>
+        <button class="btn-icon" id="btnCloseResponsibleModal"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 12px;">Toque no seu nome para imprimir a fila:</p>
+        <div id="mobileResponsibleList" class="responsible-grid"></div>
+        <div id="mobileResponsibleEmpty" style="display:none; text-align:center; padding: 16px 0; color: var(--text-muted);">
+          <p style="margin-bottom: 12px;">Nenhum responsável cadastrado.</p>
+          <button class="btn btn-sm btn-primary" id="btnGoToUsers">Cadastrar Usuários</button>
+        </div>
+      </div>
+      <div class="modal-footer" id="mobileResponsibleFooter" style="display:none;">
+        <button class="btn btn-block btn-secondary" id="btnMobilePrintWithoutResp">Imprimir sem responsável</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE LEITOR QR CODE -->
+  <div class="modal-overlay" id="qrScannerModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Ler QR Code (Dar Baixa)</h3>
+        <button class="btn-icon" id="btnCloseQrModal"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body">
+        <div id="qrReader" style="width: 100%; border-radius: 10px; overflow: hidden; background: #000;"></div>
+        <div id="qrScanFeedback" class="qr-feedback" style="display:none;"></div>
+        <div style="margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px;">
+          <label style="display:block; font-size: 0.78rem; color: var(--text-muted); margin-bottom: 6px;">Ou digite o código da etiqueta manualmente:</label>
+          <div style="display: flex; gap: 8px;">
+            <input type="text" id="manualQrCodeInput" placeholder="Ex: K7M9P2X4" style="flex: 1; height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; text-transform: uppercase;">
+            <button class="btn btn-primary" id="btnManualResolve" style="height: 40px; padding: 0 14px;">Baixar</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -136,7 +254,7 @@
       </div>
     </div>
   </div>
-  
+
   <!-- MODAL DE CATEGORIAS -->
   <div class="modal-overlay" id="categoryModal">
     <div class="modal">
@@ -149,9 +267,7 @@
           <input type="text" id="newCatName" placeholder="Nova categoria..." style="flex: 1; height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px;">
           <button class="btn btn-primary" id="btnAddCategory" style="padding: 0 16px;">Adicionar</button>
         </div>
-        <div class="product-list" id="catList">
-          <!-- Populated via JS -->
-        </div>
+        <div class="product-list" id="catList"></div>
       </div>
     </div>
   </div>

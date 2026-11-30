@@ -96,3 +96,228 @@ body { background-color: var(--bg); color: var(--text-main); -webkit-font-smooth
 .toast-container { position: fixed; top: 20px; left: 20px; right: 20px; z-index: 200; pointer-events: none; }
 .toast { background: #333; color: white; padding: 12px 16px; border-radius: 8px; margin-bottom: 8px; font-size: 0.875rem; text-align: center; box-shadow: 0 4px 6px rgba(0,0,0,0.2); animation: slideDown 0.3s forwards; }
 @keyframes slideDown { from { transform: translateY(-20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+
+/* ================= NAV BADGE ================= */
+.nav-badge-btn { position: relative; }
+.nav-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+/* ================= SUBTABS & SETTINGS ================= */
+.subtab-bar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+  background: #e2e8f0;
+  padding: 4px;
+  border-radius: 10px;
+}
+.subtab-btn {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.subtab-btn.active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+}
+.subtab-panel { display: none; }
+.subtab-panel.active { display: block; }
+
+.settings-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+.toggle-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.toggle-switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.toggle-switch input { opacity: 0; width: 0; height: 0; }
+.toggle-slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background-color: #cbd5e1;
+  border-radius: 24px;
+  transition: background-color 0.2s;
+}
+.toggle-slider::before {
+  content: '';
+  position: absolute;
+  height: 18px;
+  width: 18px;
+  left: 3px;
+  bottom: 3px;
+  background-color: #fff;
+  border-radius: 50%;
+  transition: transform 0.2s;
+}
+.toggle-switch input:checked + .toggle-slider { background-color: var(--primary); }
+.toggle-switch input:checked + .toggle-slider::before { transform: translateX(20px); }
+
+/* ================= RESPONSIBLE MODAL ================= */
+.responsible-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.responsible-btn {
+  padding: 14px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-main);
+  font-weight: 700;
+  font-size: 0.95rem;
+  cursor: pointer;
+  text-align: center;
+}
+.responsible-btn:active {
+  background: #dbeafe;
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+/* ================= SEMAPHORE (EXPIRING LABELS) ================= */
+.semaphore-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.semaphore-card {
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.sem-dot { width: 10px; height: 10px; border-radius: 50%; margin-bottom: 2px; }
+.sem-count { font-size: 1.25rem; font-weight: 800; color: var(--text-main); line-height: 1.1; }
+.sem-label { font-size: 0.7rem; font-weight: 600; color: var(--text-muted); }
+
+.sem-expired .sem-dot { background: #DC2626; }
+.sem-today .sem-dot { background: #EA580C; }
+.sem-tomorrow .sem-dot { background: #CA8A04; }
+.sem-week .sem-dot { background: #16A34A; }
+
+.sem-expired.active { border-color: #DC2626; background: #FEF2F2; }
+.sem-today.active { border-color: #EA580C; background: #FFF7ED; }
+.sem-tomorrow.active { border-color: #CA8A04; background: #FEFCE8; }
+.sem-week.active { border-color: #16A34A; background: #F0FDF4; }
+
+.expiring-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.expiring-card.urg-expired { border-left-color: #DC2626; }
+.expiring-card.urg-today { border-left-color: #EA580C; }
+.expiring-card.urg-tomorrow { border-left-color: #CA8A04; }
+.expiring-card.urg-week { border-left-color: #16A34A; }
+
+.expiring-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.expiring-card-title {
+  font-weight: 700;
+  font-size: 0.98rem;
+  color: var(--text-main);
+}
+.expiring-qty-pill {
+  background: #e2e8f0;
+  color: var(--text-main);
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.expiring-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  align-items: center;
+}
+.urg-badge {
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-weight: 700;
+  font-size: 0.7rem;
+}
+.urg-badge.urg-expired { background: #FEE2E2; color: #B91C1C; }
+.urg-badge.urg-today { background: #FFEDD5; color: #C2410C; }
+.urg-badge.urg-tomorrow { background: #FEF9C3; color: #A16207; }
+.urg-badge.urg-week { background: #DCFCE7; color: #15803D; }
+
+.expiring-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+.expiring-actions .btn {
+  flex: 1;
+  height: 36px;
+  font-size: 0.82rem;
+}
+
+/* ================= QR FEEDBACK ================= */
+.qr-feedback {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: center;
+}
+.qr-feedback.success { background: #DCFCE7; color: #166534; }
+.qr-feedback.warning { background: #FEF9C3; color: #854D0E; }
+.qr-feedback.error { background: #FEE2E2; color: #991B1B; }
