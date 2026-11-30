@@ -13,6 +13,11 @@ let activeCategoryId = null;
 let html5QrScanner = null;
 let lastScannedCode = '';
 let lastScannedTime = 0;
+let autoRetryTimer = null;
+let deferredInstallPrompt = null;
+let swRegistration = null;
+let audioCtx = null;
+let permissionsRequested = false;
 
 // DOM Elements
 const screens = { login: document.getElementById('loginScreen'), app: document.getElementById('appScreen') };
@@ -25,18 +30,293 @@ const navButtons = document.querySelectorAll('.nav-btn');
 const connStatus = document.getElementById('connectionStatus');
 const queuePanel = document.getElementById('queuePanel');
 
-function getSavedAuth() {
-  return localStorage.getItem('etiquetas_auth') || localStorage.getItem('luflex_auth');
+// ==========================================
+// 0. PERSISTENT AUTH (COOKIE + LOCALSTORAGE + INDEXEDDB)
+// ==========================================
+const AUTH_COOKIE_NAME = 'etiquetas_auth';
+const IDB_NAME = 'etiquetas_pwa_db';
+const IDB_STORE = 'auth';
+
+function setAuthCookie(authObj) {
+  try {
+    const encoded = encodeURIComponent(JSON.stringify(authObj));
+    const secureFlag = location.protocol === 'https:' ? '; Secure' : '';
+    // 10 years max-age + far future expires so cookie practically never expires
+    document.cookie = `${AUTH_COOKIE_NAME}=${encoded}; Max-Age=315360000; Expires=Fri, 31 Dec 2039 23:59:59 GMT; Path=/; SameSite=Lax${secureFlag}`;
+  } catch (e) {}
+}
+
+function getAuthCookie() {
+  try {
+    const cookies = document.cookie ? document.cookie.split('; ') : [];
+    for (const part of cookies) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      const key = part.slice(0, idx);
+      if (key === AUTH_COOKIE_NAME) {
+        return JSON.parse(decodeURIComponent(part.slice(idx + 1)));
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+
+function clearAuthCookie() {
+  try {
+    document.cookie = `${AUTH_COOKIE_NAME}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; SameSite=Lax`;
+  } catch (e) {}
+}
+
+function openAuthDB() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) return reject(new Error('No IndexedDB'));
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+        req.result.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveAuthToIDB(authObj) {
+  try {
+    const db = await openAuthDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(authObj, 'session');
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (e) {}
+}
+
+async function getAuthFromIDB() {
+  try {
+    const db = await openAuthDB();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get('session');
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    });
+  } catch (e) {
+    return null;
+  }
+}
+
+async function clearAuthFromIDB() {
+  try {
+    const db = await openAuthDB();
+    await new Promise((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete('session');
+      tx.oncomplete = resolve;
+      tx.onerror = resolve;
+    });
+  } catch (e) {}
 }
 
 function saveAuth(authObj) {
-  localStorage.setItem('etiquetas_auth', JSON.stringify(authObj));
-  localStorage.removeItem('luflex_auth');
+  try {
+    localStorage.setItem('etiquetas_auth', JSON.stringify(authObj));
+    localStorage.removeItem('luflex_auth');
+  } catch (e) {}
+  setAuthCookie(authObj);
+  saveAuthToIDB(authObj);
+}
+
+async function loadPersistedAuth() {
+  let found = null;
+  try {
+    const raw = localStorage.getItem('etiquetas_auth') || localStorage.getItem('luflex_auth');
+    if (raw) found = JSON.parse(raw);
+  } catch (e) {}
+
+  if (!found) found = getAuthCookie();
+  if (!found) found = await getAuthFromIDB();
+
+  if (found && found.storeId && found.password) {
+    // Re-hydrate all 3 stores so persistence stays strong
+    saveAuth(found);
+    return found;
+  }
+  return null;
 }
 
 function clearAuth() {
-  localStorage.removeItem('etiquetas_auth');
-  localStorage.removeItem('luflex_auth');
+  try {
+    localStorage.removeItem('etiquetas_auth');
+    localStorage.removeItem('luflex_auth');
+  } catch (e) {}
+  clearAuthCookie();
+  clearAuthFromIDB();
+}
+
+// ==========================================
+// 0.5. PWA, PERMISSIONS, SOUND & VIBRATION
+// ==========================================
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js')
+      .then((reg) => { swRegistration = reg; })
+      .catch(() => {});
+  });
+
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    if (event.data && event.data.type === 'OPEN_EXPIRING_TAB') {
+      if (screens.app.classList.contains('active')) {
+        switchTab('expiringTab');
+      }
+    }
+  });
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  const btnLoginInstall = document.getElementById('btnInstallPwaLogin');
+  const btnNavInstall = document.getElementById('btnInstallPwaNav');
+  if (btnLoginInstall) btnLoginInstall.style.display = 'block';
+  if (btnNavInstall) btnNavInstall.style.display = 'flex';
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  const btnLoginInstall = document.getElementById('btnInstallPwaLogin');
+  const btnNavInstall = document.getElementById('btnInstallPwaNav');
+  if (btnLoginInstall) btnLoginInstall.style.display = 'none';
+  if (btnNavInstall) btnNavInstall.style.display = 'none';
+  showToast('Aplicativo instalado!', 'success');
+});
+
+async function triggerPwaInstall() {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  const btnLoginInstall = document.getElementById('btnInstallPwaLogin');
+  const btnNavInstall = document.getElementById('btnInstallPwaNav');
+  if (btnLoginInstall) btnLoginInstall.style.display = 'none';
+  if (btnNavInstall) btnNavInstall.style.display = 'none';
+}
+
+const btnInstallLogin = document.getElementById('btnInstallPwaLogin');
+if (btnInstallLogin) btnInstallLogin.addEventListener('click', triggerPwaInstall);
+const btnInstallNav = document.getElementById('btnInstallPwaNav');
+if (btnInstallNav) btnInstallNav.addEventListener('click', triggerPwaInstall);
+
+function unlockAudio() {
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    if (!audioCtx) {
+      audioCtx = new AudioContextClass();
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+  } catch (e) {}
+}
+
+function playBeep(freq, durationMs, delayMs = 0, volume = 0.22, type = 'sine') {
+  try {
+    unlockAudio();
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime + delayMs / 1000;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + durationMs / 1000);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + durationMs / 1000);
+  } catch (e) {}
+}
+
+function playScanFeedback(kind) {
+  if (kind === 'success') {
+    playBeep(880, 80, 0, 0.25, 'sine');
+    playBeep(1320, 130, 85, 0.25, 'sine');
+    if (navigator.vibrate) navigator.vibrate(120);
+  } else if (kind === 'warning') {
+    playBeep(520, 120, 0, 0.22, 'triangle');
+    if (navigator.vibrate) navigator.vibrate([70, 50, 70]);
+  } else {
+    playBeep(240, 130, 0, 0.25, 'sawtooth');
+    playBeep(180, 170, 140, 0.25, 'sawtooth');
+    if (navigator.vibrate) navigator.vibrate([180, 70, 180]);
+  }
+}
+
+async function requestUpfrontPermissions() {
+  if (permissionsRequested) return;
+  permissionsRequested = true;
+
+  // 1. Unlock AudioContext for scanner sound feedback
+  unlockAudio();
+
+  // 2. Request Notifications permission (for PWA expiring alerts)
+  if ('Notification' in window && Notification.permission === 'default') {
+    try {
+      await Notification.requestPermission();
+    } catch (e) {}
+  }
+
+  // 3. Pre-request Camera permission once so QR scanner opens immediately
+  try {
+    const alreadyPrompted = localStorage.getItem('etiquetas_cam_prompted');
+    if (!alreadyPrompted && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      localStorage.setItem('etiquetas_cam_prompted', '1');
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      stream.getTracks().forEach(t => t.stop());
+    }
+  } catch (e) {}
+}
+
+// Unlock audio and request permissions on first user interaction as well
+document.addEventListener('pointerdown', () => {
+  unlockAudio();
+  if (screens.app.classList.contains('active') && !permissionsRequested) {
+    requestUpfrontPermissions();
+  }
+}, { passive: true });
+
+function maybeNotifyExpiring(count) {
+  if (!count || count <= 0) return;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const lastRaw = localStorage.getItem('etiquetas_last_notif');
+  let last = { date: '', count: 0 };
+  try { if (lastRaw) last = JSON.parse(lastRaw); } catch (e) {}
+
+  // Notify at most once per day unless urgent count increases
+  if (last.date === todayKey && count <= last.count) return;
+  localStorage.setItem('etiquetas_last_notif', JSON.stringify({ date: todayKey, count }));
+
+  const body = count === 1
+    ? 'Você tem 1 etiqueta vencida ou vencendo hoje.'
+    : `Você tem ${count} etiquetas vencidas ou vencendo hoje.`;
+
+  const options = {
+    body,
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    vibrate: [120, 60, 120],
+    tag: 'etiquetas-vencendo'
+  };
+
+  if (swRegistration && swRegistration.showNotification) {
+    swRegistration.showNotification('Etiquetas vencendo!', options).catch(() => {});
+  } else {
+    try { new Notification('Etiquetas vencendo!', options); } catch (e) {}
+  }
 }
 
 function updateConnectionStatus(isOnline, hasPrinter) {
@@ -64,7 +344,9 @@ function updateExpiringBadge(count) {
   }
 }
 
-// 1. LOGIN
+// ==========================================
+// 1. LOGIN & AUTO-RECONNECT
+// ==========================================
 
 // Hide Windows download link on mobile devices
 if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)) {
@@ -72,30 +354,30 @@ if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(naviga
   if (dlContainer) dlContainer.style.display = 'none';
 }
 
-// Check for URL parameters (NFC tag support)
 const urlParams = new URLSearchParams(window.location.search);
 const urlStore = urlParams.get('store');
 const urlPass = urlParams.get('pass');
+const urlTab = urlParams.get('tab');
 
-if (urlStore && urlPass) {
-  window.history.replaceState({}, document.title, window.location.pathname);
-  document.getElementById('loginStoreId').value = urlStore;
-  document.getElementById('loginPassword').value = urlPass;
-  clearAuth();
-  doLogin(urlStore, urlPass);
-} else {
-  const savedAuth = getSavedAuth();
-  if (savedAuth) {
-    try {
-      const { storeId, password } = JSON.parse(savedAuth);
-      document.getElementById('loginStoreId').value = storeId;
-      document.getElementById('loginPassword').value = password;
-      doLogin(storeId, password);
-    } catch (e) {}
+(async function bootstrapAuth() {
+  if (urlStore && urlPass) {
+    window.history.replaceState({}, document.title, window.location.pathname);
+    document.getElementById('loginStoreId').value = urlStore;
+    document.getElementById('loginPassword').value = urlPass;
+    clearAuth();
+    doLogin(urlStore, urlPass, false);
+  } else {
+    const saved = await loadPersistedAuth();
+    if (saved) {
+      document.getElementById('loginStoreId').value = saved.storeId;
+      document.getElementById('loginPassword').value = saved.password;
+      doLogin(saved.storeId, saved.password, true);
+    }
   }
-}
+})();
 
 document.getElementById('btnLogin').addEventListener('click', () => {
+  unlockAudio();
   const storeId = document.getElementById('loginStoreId').value.trim();
   const password = document.getElementById('loginPassword').value.trim();
   const errorEl = document.getElementById('loginError');
@@ -105,19 +387,34 @@ document.getElementById('btnLogin').addEventListener('click', () => {
     return;
   }
 
-  doLogin(storeId, password);
+  doLogin(storeId, password, false);
 });
 
-function doLogin(storeId, password) {
+function scheduleAutoRetry(storeId, password) {
+  if (autoRetryTimer) clearTimeout(autoRetryTimer);
+  autoRetryTimer = setTimeout(() => {
+    if (!screens.app.classList.contains('active')) {
+      doLogin(storeId, password, true);
+    }
+  }, 5000);
+}
+
+function doLogin(storeId, password, isAuto = false) {
   const errorEl = document.getElementById('loginError');
-  document.getElementById('btnLogin').textContent = 'Conectando...';
-  document.getElementById('btnLogin').disabled = true;
+  const btnLogin = document.getElementById('btnLogin');
+  btnLogin.textContent = 'Conectando...';
+  btnLogin.disabled = true;
 
   socket.emit('mobile-login', { storeId, password }, (res) => {
-    document.getElementById('btnLogin').textContent = 'Acessar';
-    document.getElementById('btnLogin').disabled = false;
+    btnLogin.textContent = 'Acessar';
+    btnLogin.disabled = false;
 
     if (res.success) {
+      if (autoRetryTimer) {
+        clearTimeout(autoRetryTimer);
+        autoRetryTimer = null;
+      }
+      errorEl.textContent = '';
       saveAuth({ storeId, password });
       categories = res.categories || [];
       products = res.products || [];
@@ -128,9 +425,26 @@ function doLogin(storeId, password) {
       screens.login.classList.remove('active');
       screens.app.classList.add('active');
       updateUI();
+      requestUpfrontPermissions();
+      maybeNotifyExpiring(res.expiringAlertCount || 0);
+
+      if (urlTab === 'expiring') {
+        switchTab('expiringTab');
+      }
     } else {
-      clearAuth();
-      errorEl.textContent = res.error;
+      // Only clear saved credentials if password is explicitly wrong
+      if (res.wrongPassword) {
+        clearAuth();
+        errorEl.textContent = res.error;
+      } else {
+        // Store is offline: keep saved auth and retry automatically!
+        errorEl.textContent = isAuto
+          ? 'Loja offline. Tentando reconectar automaticamente...'
+          : res.error;
+        if (isAuto || res.offline) {
+          scheduleAutoRetry(storeId, password);
+        }
+      }
       screens.app.classList.remove('active');
       screens.login.classList.add('active');
     }
@@ -138,17 +452,23 @@ function doLogin(storeId, password) {
 }
 
 document.getElementById('btnLogout').addEventListener('click', () => {
+  if (autoRetryTimer) clearTimeout(autoRetryTimer);
   clearAuth();
   location.reload();
 });
 
+// ==========================================
 // 2. SOCKET EVENTS
+// ==========================================
 socket.on('sync-data', (data) => {
   if (data.categories) categories = data.categories;
   if (data.products) products = data.products;
   if (data.users) users = data.users;
   if (data.requireResponsible !== undefined) requireResponsible = !!data.requireResponsible;
-  if (data.expiringAlertCount !== undefined) updateExpiringBadge(data.expiringAlertCount);
+  if (data.expiringAlertCount !== undefined) {
+    updateExpiringBadge(data.expiringAlertCount);
+    maybeNotifyExpiring(data.expiringAlertCount);
+  }
   updateConnectionStatus(true, data.printerOnline);
   updateUI();
   if (tabs.expiring.classList.contains('active')) {
@@ -167,33 +487,37 @@ socket.on('disconnect', () => {
   connStatus.textContent = 'Sem conexão com o servidor';
 });
 
-socket.on('connect', () => {
+socket.on('connect', async () => {
   if (screens.app.classList.contains('active')) {
     updateConnectionStatus(true, false);
-    const storeId = document.getElementById('loginStoreId').value.trim();
-    const password = document.getElementById('loginPassword').value.trim();
-    socket.emit('mobile-login', { storeId, password }, (res) => {
-      if (res.success) {
-        categories = res.categories || [];
-        products = res.products || [];
-        users = res.users || [];
-        requireResponsible = !!res.requireResponsible;
-        updateExpiringBadge(res.expiringAlertCount || 0);
-        updateConnectionStatus(true, res.printerOnline);
-        updateUI();
-      }
-    });
+    const saved = await loadPersistedAuth();
+    const storeId = (saved && saved.storeId) || document.getElementById('loginStoreId').value.trim();
+    const password = (saved && saved.password) || document.getElementById('loginPassword').value.trim();
+    if (storeId && password) {
+      socket.emit('mobile-login', { storeId, password }, (res) => {
+        if (res.success) {
+          categories = res.categories || [];
+          products = res.products || [];
+          users = res.users || [];
+          requireResponsible = !!res.requireResponsible;
+          updateExpiringBadge(res.expiringAlertCount || 0);
+          updateConnectionStatus(true, res.printerOnline);
+          updateUI();
+        }
+      });
+    }
   }
 });
 
+// ==========================================
 // 3. NAVIGATION
+// ==========================================
 function switchTab(targetId) {
   navButtons.forEach(b => b.classList.toggle('active', b.dataset.target === targetId));
   Object.values(tabs).forEach(t => t.classList.remove('active'));
   const targetEl = document.getElementById(targetId);
   if (targetEl) targetEl.classList.add('active');
 
-  // Show queue panel only on PDV tab
   if (queuePanel) {
     queuePanel.style.display = targetId === 'pdvTab' ? 'flex' : 'none';
     if (targetId !== 'pdvTab') queuePanel.classList.remove('expanded');
@@ -229,7 +553,9 @@ document.querySelectorAll('.subtab-btn').forEach(btn => {
   });
 });
 
+// ==========================================
 // 4. UI RENDERING
+// ==========================================
 function updateUI() {
   renderCategories();
   renderProducts();
@@ -312,7 +638,7 @@ if (btnConfirmCustom) btnConfirmCustom.addEventListener('click', () => {
   const refrigerationType = document.getElementById('customRefrigeration').value;
 
   if (!name) {
-    showToast('Informe o nome');
+    showToast('Informe o nome', 'warning');
     return;
   }
 
@@ -432,7 +758,7 @@ document.getElementById('btnAddMobileUser').addEventListener('click', () => {
   const input = document.getElementById('newMobileUserName');
   const name = input.value.trim();
   if (!name) {
-    showToast('Informe o nome do responsável');
+    showToast('Informe o nome do responsável', 'warning');
     return;
   }
   socket.emit('remote-create-user', name);
@@ -483,7 +809,9 @@ function renderMobileUsers() {
   if (window.lucide) lucide.createIcons();
 }
 
+// ==========================================
 // 5. QUEUE LOGIC & RESPONSIBLE MODAL ON PRINT
+// ==========================================
 document.getElementById('queueHeader').addEventListener('click', (e) => {
   if (e.target.closest('#btnClearQueue')) {
     if (confirm('Tem certeza que deseja limpar toda a fila?')) {
@@ -627,7 +955,7 @@ function executeMobilePrint(responsibleName) {
   printQueue = [];
   updateQueueUI();
   queuePanel.classList.remove('expanded');
-  showToast('Impressão enviada para a loja!');
+  showToast('Impressão enviada para a loja!', 'success');
 }
 
 // ==========================================
@@ -660,7 +988,6 @@ function fetchExpiringLabels(silent = false) {
     expiringState = res.data;
     updateSemaphoreCounts();
 
-    // Auto-select first non-empty bucket on first load if current is empty
     const s = expiringState.summary;
     if (!silent) {
       if (s.expired > 0) activeExpiringFilter = 'expired';
@@ -721,7 +1048,6 @@ function renderExpiringList() {
     return;
   }
 
-  // Group identical labels (same product, lot code, expiry, responsible, refrigeration)
   const groupsMap = new Map();
   filtered.forEach(l => {
     const key = [l.productName, l.code, l.expiresAt, l.responsible || '', l.refrigerationType || ''].join('|');
@@ -796,7 +1122,7 @@ function renderExpiringList() {
 function resolveLabelIds(ids, onDone) {
   socket.emit('mobile-resolve-label', { ids }, (res) => {
     if (!res) {
-      showToast('Erro ao dar baixa na etiqueta');
+      showToast('Erro ao dar baixa na etiqueta', 'error');
       if (onDone) onDone(null);
       return;
     }
@@ -807,11 +1133,11 @@ function resolveLabelIds(ids, onDone) {
     }
     if (!onDone) {
       if (res.resolved && res.resolved.length > 0) {
-        showToast(res.resolved.length === 1 ? 'Baixa confirmada!' : `${res.resolved.length} etiquetas baixadas!`);
+        showToast(res.resolved.length === 1 ? 'Baixa confirmada!' : `${res.resolved.length} etiquetas baixadas!`, 'success');
       } else if (res.alreadyResolved && res.alreadyResolved.length > 0) {
-        showToast('Etiqueta já havia recebido baixa');
+        showToast('Etiqueta já havia recebido baixa', 'warning');
       } else {
-        showToast(res.error || 'Etiqueta não encontrada');
+        showToast(res.error || 'Etiqueta não encontrada', 'error');
       }
     } else {
       onDone(res);
@@ -820,11 +1146,12 @@ function resolveLabelIds(ids, onDone) {
 }
 
 // ==========================================
-// 7. QR CODE SCANNER MODAL
+// 7. QR CODE SCANNER MODAL (SOUND + VIBRATION + TOAST)
 // ==========================================
 const qrScannerModal = document.getElementById('qrScannerModal');
 
 document.getElementById('btnOpenQrScanner').addEventListener('click', () => {
+  unlockAudio();
   openQrScanner();
 });
 
@@ -833,6 +1160,7 @@ document.getElementById('btnCloseQrModal').addEventListener('click', () => {
 });
 
 document.getElementById('btnManualResolve').addEventListener('click', () => {
+  unlockAudio();
   const input = document.getElementById('manualQrCodeInput');
   const raw = input.value.trim();
   if (!raw) return;
@@ -867,7 +1195,7 @@ function openQrScanner() {
         handleScannedCode(decodedText);
       },
       () => {}
-    ).catch((err) => {
+    ).catch(() => {
       showQrFeedback('Câmera bloqueada ou indisponível (HTTPS necessário). Use o código manual abaixo.', 'warning');
     });
   } catch (e) {
@@ -898,22 +1226,36 @@ function handleScannedCode(rawText) {
 
   resolveLabelIds([cleaned], (res) => {
     if (!res) {
-      showQrFeedback('Erro de conexão com a loja.', 'error');
+      playScanFeedback('error');
+      const msg = 'Erro de conexão com a loja.';
+      showQrFeedback(msg, 'error');
+      showToast(msg, 'error');
       return;
     }
     if (res.resolved && res.resolved.length > 0) {
       const lbl = res.resolved[0];
-      showQrFeedback(`✓ Baixa confirmada: ${lbl.productName} (${lbl.code})`, 'success');
+      const msg = `✓ Baixa confirmada: ${lbl.productName} (${lbl.code})`;
+      playScanFeedback('success');
+      showQrFeedback(msg, 'success');
+      showToast(msg, 'success');
     } else if (res.alreadyResolved && res.alreadyResolved.length > 0) {
       const lbl = res.alreadyResolved[0];
-      showQrFeedback(`Já baixada anteriormente: ${lbl.productName} (${lbl.code})`, 'warning');
+      const msg = `Já baixada anteriormente: ${lbl.productName} (${lbl.code})`;
+      playScanFeedback('warning');
+      showQrFeedback(msg, 'warning');
+      showToast(msg, 'warning');
     } else {
-      showQrFeedback(`Etiqueta "${cleaned}" não encontrada.`, 'error');
+      const msg = `Etiqueta "${cleaned}" não encontrada.`;
+      playScanFeedback('error');
+      showQrFeedback(msg, 'error');
+      showToast(msg, 'error');
     }
   });
 }
 
+// ==========================================
 // 8. CRUD MODAL (PRODUCTS)
+// ==========================================
 const modal = document.getElementById('productModal');
 document.getElementById('btnNewProduct').addEventListener('click', () => openModal());
 document.getElementById('btnCloseModal').addEventListener('click', () => modal.classList.remove('active'));
@@ -960,7 +1302,7 @@ document.getElementById('btnSaveProduct').addEventListener('click', () => {
   let code = document.getElementById('prodCode').value.trim().toUpperCase();
 
   if (!name || !categoryId || !validityDays) {
-    showToast('Preencha todos os campos!');
+    showToast('Preencha todos os campos!', 'warning');
     return;
   }
 
@@ -980,7 +1322,9 @@ document.getElementById('btnSaveProduct').addEventListener('click', () => {
   showToast('Enviado para sincronização...');
 });
 
+// ==========================================
 // 9. CATEGORY MODAL
+// ==========================================
 const catModal = document.getElementById('categoryModal');
 document.getElementById('btnManageCategories').addEventListener('click', (e) => {
   e.preventDefault();
@@ -1028,8 +1372,10 @@ function renderCategoryList() {
   });
 }
 
+// ==========================================
 // TOAST
-function showToast(msg) {
+// ==========================================
+function showToast(msg, type = '') {
   const container = document.getElementById('toastContainer');
 
   while (container.children.length >= 2) {
@@ -1037,7 +1383,7 @@ function showToast(msg) {
   }
 
   const div = document.createElement('div');
-  div.className = 'toast';
+  div.className = `toast ${type}`.trim();
   div.textContent = msg;
   container.appendChild(div);
 
@@ -1045,5 +1391,5 @@ function showToast(msg) {
     if (div.parentNode === container) {
       div.remove();
     }
-  }, 1800);
+  }, 2200);
 }

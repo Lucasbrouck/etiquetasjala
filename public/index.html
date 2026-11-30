@@ -4,6 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Etiquetas</title>
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#2563EB">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Etiquetas">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="css/style.css">
   <script src="/socket.io/socket.io.js"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
@@ -28,6 +34,7 @@
       </div>
 
       <button class="btn btn-primary btn-block mt-3" id="btnLogin">Acessar</button>
+      <button class="btn btn-secondary btn-block mt-3" id="btnInstallPwaLogin" style="display:none;">Instalar Aplicativo</button>
       <p id="loginError" class="error-msg"></p>
 
       <div id="windowsDownloadContainer" style="margin-top: 24px; font-size: 0.875rem;">
@@ -43,6 +50,9 @@
     <nav class="mobile-nav" style="justify-content: space-between; padding: 0 16px; align-items: center; min-height: 56px;">
       <div id="navBrandTitle" style="font-weight: 700; font-size: 1.125rem; color: var(--primary); cursor: pointer;">Etiquetas</div>
       <div style="display: flex; gap: 6px; align-items: center;">
+        <button class="btn-icon" id="btnInstallPwaNav" style="display:none; color: var(--primary); align-items: center; justify-content: center; width: 40px; height: 40px;" title="Instalar Aplicativo">
+          <i data-lucide="download"></i>
+        </button>
         <button class="btn-icon nav-btn nav-badge-btn" data-target="expiringTab" style="display: flex; align-items: center; justify-content: center; width: 40px; height: 40px;" title="Etiquetas Vencendo">
           <i data-lucide="calendar-clock"></i>
           <span id="expiringBadge" class="nav-badge" style="display:none;">0</span>

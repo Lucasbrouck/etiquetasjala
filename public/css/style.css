@@ -93,8 +93,11 @@ body { background-color: var(--bg); color: var(--text-main); -webkit-font-smooth
 .modal-footer { padding: 16px 20px; border-top: 1px solid var(--border); }
 
 /* ================= TOAST ================= */
-.toast-container { position: fixed; top: 20px; left: 20px; right: 20px; z-index: 200; pointer-events: none; }
-.toast { background: #333; color: white; padding: 12px 16px; border-radius: 8px; margin-bottom: 8px; font-size: 0.875rem; text-align: center; box-shadow: 0 4px 6px rgba(0,0,0,0.2); animation: slideDown 0.3s forwards; }
+.toast-container { position: fixed; top: 20px; left: 20px; right: 20px; z-index: 300; pointer-events: none; }
+.toast { background: #1E293B; color: white; padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; font-size: 0.9rem; font-weight: 600; text-align: center; box-shadow: 0 6px 16px rgba(0,0,0,0.22); animation: slideDown 0.25s forwards; }
+.toast.success { background: #16A34A; }
+.toast.warning { background: #D97706; }
+.toast.error { background: #DC2626; }
 @keyframes slideDown { from { transform: translateY(-20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
 
 /* ================= NAV BADGE ================= */

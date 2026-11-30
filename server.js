@@ -115,11 +115,11 @@ io.on('connection', (socket) => {
     const { storeId, password } = data;
 
     if (!stores[storeId]) {
-      return callback({ success: false, error: 'Loja não encontrada ou offline. Abra o aplicativo no PC primeiro.' });
+      return callback({ success: false, offline: true, error: 'Loja não encontrada ou offline. Abra o aplicativo no PC primeiro.' });
     }
 
     if (stores[storeId].password !== password) {
-      return callback({ success: false, error: 'Senha incorreta.' });
+      return callback({ success: false, wrongPassword: true, error: 'Senha incorreta.' });
     }
 
     // Join the store room to receive broadcast events
